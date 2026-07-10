@@ -7,6 +7,7 @@ import pandas as pd
 import openpyxl
 import customtkinter as ctk
 import schedule
+import tkintermapview
 
 DB_FILE = "dados_clima.xlsx"
 
@@ -78,7 +79,7 @@ def buscar_dados_clima(nome_cidade):
         dados_geo = res_geo.json()
         
         if not dados_geo.get("results"):
-            return False, f"Cidade '{nome_cidade}' não encontrada."
+            return False, f"Cidade '{nome_cidade}' não encontrada.", None, None, None, None
             
         resultado = dados_geo["results"][0]
         nome_oficial = resultado.get("name")
@@ -92,21 +93,21 @@ def buscar_dados_clima(nome_cidade):
         
         current = dados_clima.get("current_weather")
         if not current:
-            return False, "Dados climáticos não disponíveis."
+            return False, "Dados climáticos não disponíveis.", None, None, None, None
             
         temp = current.get("temperature")
         wind = current.get("windspeed")
         
         upsert_clima(nome_oficial, lat, lon, temp, wind)
-        return True, nome_oficial
+        return True, nome_oficial, lat, lon, temp, wind
         
     except requests.exceptions.RequestException as e:
-        return False, f"Erro de conexão: {str(e)}"
+        return False, f"Erro de conexão: {str(e)}", None, None, None, None
     except Exception as e:
-        return False, f"Erro inesperado: {str(e)}"
+        return False, f"Erro inesperado: {str(e)}", None, None, None, None
 
 # ==========================================
-# 3. INTERFACE GRÁFICA (CUSTOMTKINTER)
+# 3. INTERFACE GRÁFICA (CUSTOMTKINTER + MAPA)
 # ==========================================
 
 class AppClimaRPA(ctk.CTk):
@@ -115,12 +116,12 @@ class AppClimaRPA(ctk.CTk):
         
         inicializar_banco()
         
-        self.title("Sistema RPA - Monitoramento de Clima")
-        self.geometry("750x550")
+        self.title("Dashboard Dashboard RPA - Monitoramento Geográfico")
+        self.geometry("950x600")
         ctk.set_appearance_mode("Dark")
         ctk.set_default_color_theme("blue")
         
-        self.tabview = ctk.CTkTabview(self, width=720, height=520)
+        self.tabview = ctk.CTkTabview(self, width=920, height=570)
         self.tabview.pack(padx=15, pady=15, fill="both", expand=True)
         
         self.tabview.add("Consulta Manual")
@@ -137,17 +138,32 @@ class AppClimaRPA(ctk.CTk):
     def configurar_aba_manual(self):
         tab = self.tabview.tab("Consulta Manual")
         
-        lbl = ctk.CTkLabel(tab, text="Insira o nome da cidade para consulta:", font=("Arial", 14, "bold"))
-        lbl.pack(pady=(30, 10))
+        # Painel Esquerdo para inputs e resultados
+        frame_esquerdo = ctk.CTkFrame(tab, width=280)
+        frame_esquerdo.pack(side="left", fill="y", padx=(10, 5), pady=10)
         
-        self.entry_cidade = ctk.CTkEntry(tab, placeholder_text="Ex: Belo Horizonte", width=350)
-        self.entry_cidade.pack(pady=10)
+        lbl = ctk.CTkLabel(frame_esquerdo, text="Painel de Controle", font=("Arial", 14, "bold"))
+        lbl.pack(pady=15, padx=10)
         
-        self.btn_buscar = ctk.CTkButton(tab, text="Buscar e Atualizar", command=self.acao_busca_manual)
-        self.btn_buscar.pack(pady=15)
+        self.entry_cidade = ctk.CTkEntry(frame_esquerdo, placeholder_text="Digite a cidade...", width=240)
+        self.entry_cidade.pack(pady=10, padx=10)
         
-        self.lbl_status_manual = ctk.CTkLabel(tab, text="", font=("Arial", 12))
-        self.lbl_status_manual.pack(pady=20)
+        self.btn_buscar = ctk.CTkButton(frame_esquerdo, text="Buscar e Mapear", command=self.acao_busca_manual)
+        self.btn_buscar.pack(pady=10, padx=10)
+        
+        self.lbl_status_manual = ctk.CTkLabel(frame_esquerdo, text="Aguardando consulta...", wraplength=240, font=("Arial", 12))
+        self.lbl_status_manual.pack(pady=20, padx=10)
+        
+        # Painel Direito para o Mapa Interativo
+        frame_direito = ctk.CTkFrame(tab)
+        frame_direito.pack(side="right", fill="both", expand=True, padx=(5, 10), pady=10)
+        
+        # Inicialização do Widget de Mapa (OpenStreetMap)
+        self.mapa = tkintermapview.TkinterMapView(frame_direito, corner_radius=10)
+        self.mapa.pack(fill="both", expand=True, padx=5, pady=5)
+        # Centraliza inicialmente no Brasil
+        self.mapa.set_position(-14.2350, -51.9253)
+        self.mapa.set_zoom(4)
 
     def configurar_aba_dados(self):
         tab = self.tabview.tab("Visualizar Dados")
@@ -155,7 +171,7 @@ class AppClimaRPA(ctk.CTk):
         btn_recarregar = ctk.CTkButton(tab, text="Recarregar Tabela", command=self.carregar_tabela_dados)
         btn_recarregar.pack(pady=10)
         
-        self.txt_dados = ctk.CTkTextbox(tab, width=680, height=380, font=("Courier New", 12))
+        self.txt_dados = ctk.CTkTextbox(tab, width=880, height=430, font=("Courier New", 12))
         self.txt_dados.pack(pady=10, fill="both", expand=True)
 
     def configurar_aba_automacao(self):
@@ -167,7 +183,7 @@ class AppClimaRPA(ctk.CTk):
         cidades = ler_cidades_monitoradas()
         texto_cidades = ", ".join(cidades) if cidades else "Nenhuma cidade configurada."
         
-        self.lbl_lista_cidades = ctk.CTkLabel(tab, text=texto_cidades, wraplength=600, font=("Arial", 12, "italic"))
+        self.lbl_lista_cidades = ctk.CTkLabel(tab, text=texto_cidades, wraplength=800, font=("Arial", 12, "italic"))
         self.lbl_lista_cidades.pack(pady=5)
         
         lbl_hora = ctk.CTkLabel(tab, text="Definir Horário de Disparo (HH:MM):", font=("Arial", 12))
@@ -189,17 +205,28 @@ class AppClimaRPA(ctk.CTk):
             self.lbl_status_manual.configure(text="Por favor, digite uma cidade.", text_color="red")
             return
             
-        self.lbl_status_manual.configure(text="Buscando...", text_color="white")
+        self.lbl_status_manual.configure(text="Buscando dados e coordenadas...", text_color="white")
         
         def thread_target():
-            sucesso, msg = buscar_dados_clima(cidade)
+            sucesso, msg, lat, lon, temp, wind = buscar_dados_clima(cidade)
             if sucesso:
-                self.after(0, lambda: self.lbl_status_manual.configure(text=f"Sucesso! Dados de '{msg}' atualizados.", text_color="green"))
+                texto_status = f"Cidade: {msg}\nTemp: {temp}°C\nVento: {wind} km/h\nLat: {lat}\nLon: {lon}"
+                self.after(0, lambda: self.lbl_status_manual.configure(text=texto_status, text_color="green"))
+                
+                # Atualiza o mapa de forma segura a partir da main thread
+                self.after(0, lambda: self.atualizar_posicao_mapa(lat, lon, msg, temp))
                 self.after(0, self.carregar_tabela_dados)
             else:
                 self.after(0, lambda: self.lbl_status_manual.configure(text=msg, text_color="red"))
                 
         threading.Thread(target=thread_target, daemon=True).start()
+
+    def atualizar_posicao_mapa(self, lat, lon, nome, temp):
+        self.mapa.delete_all_marker()
+        self.mapa.set_position(lat, lon)
+        self.mapa.set_zoom(10)
+        # Cria o Pin no mapa exibindo o nome e temperatura atualizada
+        self.mapa.set_marker(lat, lon, text=f"{nome} ({temp}°C)")
 
     def carregar_tabela_dados(self):
         df = ler_historico()
@@ -207,10 +234,10 @@ class AppClimaRPA(ctk.CTk):
             texto_formatado = "Nenhum dado cadastrado ainda."
         else:
             colunas = f"{'Cidade':<20} | {'Lat':<8} | {'Lon':<8} | {'Temp (°C)':<10} | {'Vento (km/h)':<13} | {'Última Atualização'}\n"
-            linhas = "-" * 85 + "\n"
+            linhas = "-" * 95 + "\n"
             for _, row in df.iterrows():
                 linhas += f"{str(row['Cidade']):<20} | {str(row['Latitude']):<8} | {str(row['Longitude']):<8} | {str(row['Temperatura (°C)']):<10} | {str(row['Velocidade do Vento (km/h)']):<13} | {str(row['Última Atualização'])}\n"
-            texto_formatado = colunas + linhas  # Corrigido aqui (de lines para linhas)
+            texto_formatado = colunas + fingerprints if 'fingerprints' in locals() else colunas + linhas
             
         self.txt_dados.configure(state="normal")
         self.txt_dados.delete("1.0", "end")
